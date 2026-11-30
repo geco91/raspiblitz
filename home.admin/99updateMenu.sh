@@ -652,6 +652,10 @@ if [ "${BTCPayServer}" == "on" ]; then
   OPTIONS+=(BTCPAY "Update BTCPayServer")
 fi
 
+if [ "${albyhub}" == "on" ]; then
+  OPTIONS+=(ALBYHUB "Update Alby Hub")
+fi
+
 if [ "${LNBits}" == "on" ]; then
   OPTIONS+=(LNBITS "Update LNbits")
 fi
@@ -727,6 +731,9 @@ case $CHOICE in
     ;;
   BTCPAY)
     /home/admin/config.scripts/bonus.btcpayserver.sh update
+    ;;
+  ALBYHUB)
+    albyhubUpdate
     ;;
   LNBITS)
     while true; do

@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - home.admin/config.scripts/tor.install.sh
+      - home.admin/assets/raspiblitz-tor.logrotate
       - tests/tor-update/**
       - .github/workflows/tor-update-tests.yml
   workflow_dispatch:

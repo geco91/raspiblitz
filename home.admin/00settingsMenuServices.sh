@@ -51,8 +51,13 @@ if [ "${network}" == "bitcoin" ]; then
   OPTIONS+=(ba 'BTC RPC-Explorer' ${BTCRPCexplorer})
   OPTIONS+=(sa 'BTC Specter Desktop' ${specter})
   OPTIONS+=(aa 'BTC Mempool Space' ${mempoolExplorer})
-  OPTIONS+=(ja 'BTC JoinMarket+JoininBox menu' ${joinmarket})
-  OPTIONS+=(za 'BTC Jam (JoinMarket WebUI)' ${jam})
+  # JoinMarket is archived upstream: no new installs, existing ones can still be switched off
+  if [ "${joinmarket}" == "on" ]; then
+    OPTIONS+=(ja 'BTC JoinMarket+JoininBox menu' ${joinmarket})
+  fi
+  if [ "${jam}" == "on" ]; then
+    OPTIONS+=(za 'BTC Jam (JoinMarket WebUI)' ${jam})
+  fi
   OPTIONS+=(jn 'BTC JoinMarket-NG (Next Gen)' ${joinmarketNG})
   OPTIONS+=(j2 'BTC jam2 (Jam v2 on JoinMarket-NG)' ${jam2})
   OPTIONS+=(wa 'BTC Download Bitcoin Whitepaper' ${whitepaper})

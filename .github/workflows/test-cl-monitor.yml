@@ -1,7 +1,7 @@
 name: Core Lightning monitor readiness
 on:
   push:
-    branches: [v1.12]
+    branches: [dev]
     paths: &monitor_paths
       - home.admin/config.scripts/cl.monitor.sh
       - tests/test_cl_monitor_status.py
