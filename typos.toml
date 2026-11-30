@@ -6,7 +6,7 @@
 
 [files]
 # skip these files
-extend-exclude = ["*.nodes","*.torrent","*.sh","*.py","*.proto","*.json","*.conf","*.toml"]
+extend-exclude = ["*.nodes","*.torrent","*.sh","*.py","*.proto","*.json","*.conf","*.toml","*.asc"]
 
 [default.extend-words]
 # don't correct these false positives
@@ -14,3 +14,5 @@ tpos = "tpos"
 ba = "ba"
 tne = "tne"
 HD = "HD"
+# gpg --with-colons record type
+fpr = "fpr"

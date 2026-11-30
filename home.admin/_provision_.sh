@@ -22,8 +22,8 @@ configFile="/mnt/hdd/app-data/raspiblitz.conf"
 
 # SETUPFILE
 # this key/value file contains the state during the setup process
-setupFile="/var/cache/raspiblitz/temp/raspiblitz.setup"
-source ${setupFile}
+setupFile="/run/raspiblitz-setup/raspiblitz.setup"
+source /home/admin/setup.scripts/readSetup.sh "${setupFile}" || exit 1
 
 # log header
 echo "" >> ${logFile}
@@ -196,11 +196,18 @@ if [ "${blitzapi}" != "on" ] && [ ${blitzApiInstalled} -gt 0 ]; then
   /home/admin/config.scripts/blitz.web.ui.sh off >> ${logFile} 2>&1
 fi
 # WebAPI & UI (in case image was not fatpack - but webapi was switched on)
-if [ "${blitzapi}" == "on" ] && [ $blitzApiInstalled -eq 0 ]; then
+webSetupFailed=0
+webUiPending=/root/.raspiblitz-webui-provision-pending
+if [ "${blitzapi}" == "on" ] && { [ "$blitzApiInstalled" -eq 0 ] || [ -e "$webUiPending" ] || [ ! -s /var/www/public/index.html ]; }; then
     echo "Provisioning BlitzAPI - run config script" >> ${logFile}
     /home/admin/_cache.sh set message "Setup BlitzAPI (takes time)"
-    /home/admin/config.scripts/blitz.web.api.sh on DEFAULT >> ${logFile} 2>&1
-    /home/admin/config.scripts/blitz.web.ui.sh on DEFAULT >> ${logFile} 2>&1
+    if { [ "$blitzApiInstalled" -eq 0 ] && ! /home/admin/config.scripts/blitz.web.api.sh on DEFAULT >> "${logFile}" 2>&1; } ||
+       ! touch "$webUiPending" ||
+       ! /home/admin/config.scripts/blitz.web.ui.sh on DEFAULT >> "${logFile}" 2>&1 ||
+       ! rm -f "$webUiPending"; then
+      echo "Web setup incomplete. Restore connectivity and retry provisioning to finish the pending web setup." >> "${logFile}"
+      webSetupFailed=1
+    fi
 else
     echo "Provisioning BlitzAPI - keep default" >> ${logFile}
 fi
@@ -560,6 +567,24 @@ else
   echo "Provisioning Jam - keep default" >> ${logFile}
 fi
 
+# JoinMarket-NG
+if [ "${joinmarketNG}" = "on" ]; then
+  echo "Provisioning JoinMarket-NG - run config script" >> ${logFile}
+  /home/admin/_cache.sh set message "Setup JoinMarket-NG"
+  sudo /home/admin/config.scripts/bonus.joinmarket-ng.sh on >> ${logFile} 2>&1
+else
+  echo "Provisioning JoinMarket-NG - keep default" >> ${logFile}
+fi
+
+# jam2 (Jam v2 on JoinMarket-NG)
+if [ "${jam2}" = "on" ]; then
+  echo "Provisioning jam2 - run config script" >> ${logFile}
+  /home/admin/_cache.sh set message "Setup jam2"
+  sudo /home/admin/config.scripts/bonus.jam2.sh on >> ${logFile} 2>&1
+else
+  echo "Provisioning jam2 - keep default" >> ${logFile}
+fi
+
 # Specter
 if [ "${specter}" = "on" ]; then
   echo "Provisioning Specter - run config script" >> ${logFile}
@@ -666,6 +691,14 @@ if [ "${lndg}" = "on" ]; then
   sudo -u admin /home/admin/config.scripts/bonus.lndg.sh on >> ${logFile} 2>&1
 else
   echo "Provisioning LNDg - keep default" >> ${logFile}
+fi
+
+# LNDK
+if [ "${lndk}" = "on" ] && { [ "${lnd}" = "on" ] || [ "${lightning}" = "lnd" ]; }; then
+  /home/admin/_cache.sh set message "Setup LNDK"
+  if ! sudo -u admin /home/admin/config.scripts/bonus.lndk.sh on >> "${logFile}" 2>&1; then
+    echo "LNDK setup failed. Check the installer output above. From the admin terminal, retry /home/admin/config.scripts/bonus.lndk.sh on. For an older installation, run /home/admin/config.scripts/bonus.lndk.sh off --keep-data first." >> "${logFile}"
+  fi
 fi
 
 # helipad
@@ -862,4 +895,8 @@ echo "DONE - Give raspi some cool off time after hard building .... 5 secs sleep
 sleep 5
 
 echo "END Provisioning" >> ${logFile}
+if [ "$webSetupFailed" = 1 ]; then
+  /home/admin/config.scripts/blitz.error.sh _provision_.sh "web-setup" "Could not install the configured Blitz API and webUI. Check connectivity and retry provisioning." "" "$logFile"
+  exit 1
+fi
 exit 0

@@ -7,15 +7,20 @@ source /home/admin/raspiblitz.info
 
 # SETUPFILE
 # this key/value file contains the state during the setup process
-SETUPFILE="/var/cache/raspiblitz/temp/raspiblitz.setup"
+SETUPFILE="/run/raspiblitz-setup/request/raspiblitz.setup"
 
-# init SETUPFILE & temp dir on mem drive
-sudo mkdir /var/cache/raspiblitz/temp
-sudo chown admin:admin /var/cache/raspiblitz/temp
-sudo rm $SETUPFILE 2>/dev/null
-echo "# RASPIBLITZ SETUP STATE" > $SETUPFILE
-sudo chown admin:admin $SETUPFILE
-sudo chmod 777 $SETUPFILE
+# Keep SSH and API from submitting different drive choices concurrently.
+exec {setupLock}< /run/raspiblitz-setup/submit.lock || exit 1
+if ! flock -n "$setupLock"; then
+  dialog --msgbox "Another setup dialog is in progress. Finish it before retrying." 7 50
+  exit 1
+fi
+source <(/home/admin/_cache.sh get state)
+[ "$state" = waitsetup ] || exit 1
+
+# Create the SSH record in the protected, shared setup directory.
+sudo install -o admin -g admin -m 640 /dev/null "$SETUPFILE" || exit 1
+echo "# RASPIBLITZ SETUP STATE" > "$SETUPFILE" || exit 1
 
 source <(/home/admin/_cache.sh get dnsworking)
 
@@ -193,20 +198,11 @@ if [ "${setupPhase}" = "setup" ]; then
   # FORMAT DRIVE on NEW SETUP or MIGRATION UPLOAD/HDD 
   if [ "${menuresult}" = "0" ] || [ "${menuresult}" = "1" ]  || [ "${menuresult}" = "6" ]; then
 
-    source <(/home/admin/_cache.sh get system_setup_storageMigration system_setup_storageBlockchainGB system_setup_bootFromStorage system_setup_cleanDrives system_setup_storagePartitionsCount)
+    source <(/home/admin/_cache.sh get system_setup_storageHasReusableBlocks system_setup_cleanDrives)
 
-    # handle existing blockchain data # CLOSED FOR REPAIR #5029
     existingBlockchain=""
-    if [ "${menuresult}" = "0" ] && [ "${system_setup_storageBlockchainGB}" != "" ] && [ "${system_setup_storageBlockchainGB}" != "0" ]; then
-      echo "# Existing blockchain can be used - cannot be moved to new drive layout"
+    if [ "${system_setup_storageHasReusableBlocks}" = 1 ]; then
       existingBlockchain="BITCOIN"
-      # allow, when bootFromStorage & storage already has 3 partitions (new drive layout)
-    elif [ "${system_setup_storagePartitionsCount}" == "3" ]; then
-        echo "# Existing blockchain can be used - already new drive layout"
-        existingBlockchain="BITCOIN"
-      # otherwise - dont use existing blockchain
-    else
-        echo "# Existing blockchain will not be used - to allow transfere to new drive layout"
     fi
 
     # ask user about possible existing blockchain and formatting HDD
@@ -275,7 +271,7 @@ if [ "${setupPhase}" = "setup" ]; then
     # because password C not needed if LND rescue file is uploaded
 
     lightningWalletDone=0
-    source ${SETUPFILE}
+    source /home/admin/setup.scripts/readSetup.sh "${SETUPFILE}" || exit 1
     if [ "${lightning}" = "none" ]; then
       lightningWalletDone=1
       # also disable asking for password c if no lightning implementation was chosen
@@ -328,7 +324,7 @@ echo "# Starting passwords dialog ..."
 sudo /home/admin/setup.scripts/dialogPasswords.sh || exit 1
 
 # check if password A is set
-source ${SETUPFILE}
+source /home/admin/setup.scripts/readSetup.sh "${SETUPFILE}" || exit 1
 if [ "${passwordA}" = "" ]; then
   sudo /home/admin/config.scripts/blitz.error.sh $(basename "$0") "missing-passworda-1" "missing passwordA(1) in (${SETUPFILE}) after dialogPasswords.sh" ""
   exit 1

@@ -16,7 +16,9 @@ if [ ${#ElectRS} -eq 0 ]; then ElectRS="off"; fi
 if [ ${#fulcrum} -eq 0 ]; then fulcrum="off"; fi
 if [ ${#lndmanage} -eq 0 ]; then lndmanage="off"; fi
 if [ ${#joinmarket} -eq 0 ]; then joinmarket="off"; fi
+if [ ${#joinmarketNG} -eq 0 ]; then joinmarketNG="off"; fi
 if [ ${#jam} -eq 0 ]; then jam="off"; fi
+if [ ${#jam2} -eq 0 ]; then jam2="off"; fi
 if [ ${#LNBits} -eq 0 ]; then LNBits="off"; fi
 if [ ${#mempoolExplorer} -eq 0 ]; then mempoolExplorer="off"; fi
 if [ ${#bos} -eq 0 ]; then bos="off"; fi
@@ -51,6 +53,8 @@ if [ "${network}" == "bitcoin" ]; then
   OPTIONS+=(aa 'BTC Mempool Space' ${mempoolExplorer})
   OPTIONS+=(ja 'BTC JoinMarket+JoininBox menu' ${joinmarket})
   OPTIONS+=(za 'BTC Jam (JoinMarket WebUI)' ${jam})
+  OPTIONS+=(jn 'BTC JoinMarket-NG (Next Gen)' ${joinmarketNG})
+  OPTIONS+=(j2 'BTC jam2 (Jam v2 on JoinMarket-NG)' ${jam2})
   OPTIONS+=(wa 'BTC Download Bitcoin Whitepaper' ${whitepaper})
   OPTIONS+=(ls 'BTC Labelbase' ${labelbase})
   OPTIONS+=(pp 'BTC Publicpool (Solo Mining)' ${publicpool})  
@@ -539,11 +543,12 @@ if [ ${check} -eq 1 ]; then choice="on"; fi
 if [ "${lndk}" != "${choice}" ]; then
   echo "LNDK Setting changed .."
   anychange=1
-  sudo -u admin /home/admin/config.scripts/bonus.lndk.sh ${choice}
-  if [ "${choice}" =  "on" ]; then
-    whiptail --title " Installed LNDK" --msgbox "\
-LNDK was installed.\n
-" 10 45
+  if sudo -u admin /home/admin/config.scripts/bonus.lndk.sh "${choice}"; then
+    if [ "${choice}" = "on" ]; then
+      whiptail --title "LNDK" --msgbox "LNDK was installed." 10 45
+    fi
+  else
+    whiptail --title "LNDK" --msgbox "Could not turn LNDK ${choice}. Check the installer output for details." 10 54
   fi
 else
   echo "LNDK Setting unchanged."
@@ -605,6 +610,69 @@ Then try activating Jam again in SERVICES.\n
   fi
 else
   echo "Jam not changed."
+fi
+
+# JoinMarket-NG process choice
+choice="off"; check=$(echo "${CHOICES}" | grep -c "jn")
+if [ ${check} -eq 1 ]; then choice="on"; fi
+if [ "${joinmarketNG}" != "${choice}" ]; then
+  echo "JoinMarket-NG setting changed .."
+  source /mnt/hdd/app-data/raspiblitz.conf
+  if [ "${choice}" = "on" ] && [ "${runBehindTor}" = "off" ]; then
+    whiptail --title " Use Tor with JoinMarket-NG" --msgbox "\
+It is highly recommended to use Tor with JoinMarket-NG.\n
+Please activate TOR in SERVICES first.\n
+Then try activating JoinMarket-NG again in SERVICES.\n
+" 13 42
+  else
+    anychange=1
+    sudo /home/admin/config.scripts/bonus.joinmarket-ng.sh ${choice}
+    errorOnInstall=$?
+    if [ "${choice}" = "on" ]; then
+      if [ ${errorOnInstall} -eq 0 ]; then
+         sudo /home/admin/config.scripts/bonus.joinmarket-ng.sh menu
+      else
+        whiptail --title 'FAIL' --msgbox "JoinMarket-NG installation is cancelled\nTry again from the menu or install from the terminal with:\nsudo /home/admin/config.scripts/bonus.joinmarket-ng.sh on" 9 65
+      fi
+    fi
+  fi
+else
+  echo "JoinMarket-NG not changed."
+fi
+
+# jam2 process choice (Jam v2 on JoinMarket-NG)
+choice="off"; check=$(echo "${CHOICES}" | grep -c "j2")
+if [ ${check} -eq 1 ]; then choice="on"; fi
+# Unchecking an installed JoinMarket-NG removes jam2 too, so do not reinstall both below.
+if [ "${choice}" = "on" ] && [ "${joinmarketNG}" = "on" ] && [ "$(echo "${CHOICES}" | grep -c "jn")" -eq 0 ]; then
+  echo "jam2 needs JoinMarket-NG, which is switched off."
+  choice="off"
+fi
+# reload: switching JoinMarket-NG off above also switches jam2 off
+source /mnt/hdd/app-data/raspiblitz.conf
+if [ ${#jam2} -eq 0 ]; then jam2="off"; fi
+if [ "${jam2}" != "${choice}" ]; then
+  echo "jam2 setting changed .."
+  if [ "${choice}" = "on" ] && [ "${runBehindTor}" != "on" ]; then
+    whiptail --title " Use Tor with jam2" --msgbox "\
+jam2 needs Tor.\n
+Please activate TOR in SERVICES first.\n
+Then try activating jam2 again in SERVICES.\n
+" 13 42
+  else
+    anychange=1
+    sudo /home/admin/config.scripts/bonus.jam2.sh ${choice}
+    errorOnInstall=$?
+    if [ "${choice}" = "on" ]; then
+      if [ ${errorOnInstall} -eq 0 ]; then
+        sudo /home/admin/config.scripts/bonus.jam2.sh menu
+      else
+        whiptail --title 'FAIL' --msgbox "jam2 installation is cancelled\nClean up and try again from the terminal with:\nsudo /home/admin/config.scripts/bonus.jam2.sh off\nsudo /home/admin/config.scripts/bonus.jam2.sh on" 10 65
+      fi
+    fi
+  fi
+else
+  echo "jam2 not changed."
 fi
 
 # Mempool process choice

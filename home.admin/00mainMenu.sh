@@ -126,6 +126,12 @@ fi
 if [ "${jam}" == "on" ]; then
   OPTIONS+=(JAM "Jam (JoinMarket WebUI)")
 fi
+if [ "${joinmarketNG}" == "on" ]; then
+  OPTIONS+=(JMNG "JoinMarket-NG (Next Gen)")
+fi
+if [ "${jam2}" == "on" ]; then
+  OPTIONS+=(JAM2 "jam2 (Jam v2 on JoinMarket-NG)")
+fi
 if [ "${faraday}" == "on" ]; then
   OPTIONS+=(FARADAY "Faraday Channel Management")
 fi
@@ -309,6 +315,12 @@ case $CHOICE in
             ;;
         JAM)
             /home/admin/config.scripts/bonus.jam.sh menu
+            ;;
+        JMNG)
+            /home/admin/config.scripts/bonus.joinmarket-ng.sh menu
+            ;;
+        JAM2)
+            /home/admin/config.scripts/bonus.jam2.sh menu
             ;;
         BOS)
             sudo /home/admin/config.scripts/bonus.bos.sh menu

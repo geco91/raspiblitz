@@ -26,6 +26,20 @@ if [ $# -eq 0 ] || [ "$1" = "-h" ] || [ "$1" = "-help" ]; then
     exit 1
 fi
 
+# Only offer reuse for the on-disk layout the clean operation can preserve.
+has_reusable_blocks() {
+    local root=$1 blocks="$1/app-storage/bitcoin/blocks" directory file
+    for directory in "$root/app-storage" "$root/app-storage/bitcoin" "$blocks"; do
+        [ -d "$directory" ] && [ ! -L "$directory" ] || return 1
+    done
+    for file in "$blocks"/blk[0-9][0-9][0-9][0-9][0-9].dat; do
+        if [ -f "$file" ] && [ ! -L "$file" ] && [ -s "$file" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 ###################
 # BASICS
 ###################
@@ -224,15 +238,17 @@ if [ "$action" = "status" ]; then
 
     # initial values for drives & state to determine
     storageDevice=""
+    storagePartition=""
     systemDevice=""
     dataDevice=""
     storageBlockchainGB=0
+    storageHasReusableBlocks=0
     dataInspectSuccess=0
     dataConfigFound=0
     combinedDataStorage=0
     
-    # get a list of all existing ext4 partitions of connected storage drives (sdX, nvmeX) - sorted by size (smallest first, then by name)
-    ext4Partitions=$(lsblk -b -n -l -o NAME,SIZE,FSTYPE,TYPE | grep "part" | grep "ext4" | grep -E "^(sd|nvme)" | awk '{print $1, $2}' | sort -k2,2n -k1,1)
+    # get a list of all existing ext4 partitions of connected storage drives (sdX, vdX, nvmeX) - sorted by size (smallest first, then by name)
+    ext4Partitions=$(lsblk -b -n -l -o NAME,SIZE,FSTYPE,TYPE | grep "part" | grep "ext4" | grep -E "^(sd|vd|nvme)" | awk '{print $1, $2}' | sort -k2,2n -k1,1)
     if [ ${#ext4Partitions} -eq 0 ]; then
         echo "# no ext4 partitions found"
     fi
@@ -256,7 +272,8 @@ if [ "$action" = "status" ]; then
 
             # mount partition if not already mounted
             needsUnmount=0
-            mountPath=$(findmnt -n -o TARGET "/dev/${name}" 2>/dev/null)   
+            # Select one target even when PrivateTmp adds bind mounts of this device.
+            mountPath=$(findmnt --first-only -n -o TARGET "/dev/${name}" 2>/dev/null)
             if [ -z "${mountPath}" ]; then
                 # create temp mount point if not exists
                 mkdir -p /mnt/temp 2>/dev/null
@@ -275,6 +292,13 @@ if [ "$action" = "status" ]; then
 
             # Check STORAGE DRIVE
             if [ -d "${mountPath}/app-storage" ]; then
+
+                if [ -n "$storagePartition" ] && [ "$storagePartition" != "$name" ]; then
+                    if [ "$needsUnmount" = 1 ]; then umount "$mountPath"; fi
+                    echo "scenario='error:ambiguous-storage'"
+                    echo "error='multiple RaspiBlitz storage partitions found; select one before setup'"
+                    exit 1
+                fi
 
                 # set data
                 echo "#  - STORAGE partition"
@@ -295,6 +319,9 @@ if [ "$action" = "status" ]; then
                 else
                     combinedDataStorage=0
                 fi
+
+                storageHasReusableBlocks=0
+                if has_reusable_blocks "$mountPath"; then storageHasReusableBlocks=1; fi
 
                 # check blochain data
                 storageBlockchainGB=$(du -s ${mountPath}/app-storage/bitcoin/blocks 2>/dev/null| awk '{printf "%.0f", $1/(1024*1024)}')
@@ -403,6 +430,15 @@ if [ "$action" = "status" ]; then
                         echo "#    * WIFI config copied to RAMDISK"
                     fi
 
+                    # The legacy format needs interactive NetworkManager setup. Only expose its presence.
+                    if [ -f "${mountPath}/app-data/wpa_supplicant.conf" ] && [ -s "${mountPath}/app-data/wpa_supplicant.conf" ] &&
+                       [ ! -L "${mountPath}/app-data/wpa_supplicant.conf" ] &&
+                       [ -z "$(find "${mountPath}/app-data/wifi" -maxdepth 1 -type f -print -quit 2>/dev/null)" ]; then
+                        touch /var/cache/raspiblitz/hdd-inspect/legacy-wifi
+                    else
+                        rm -f /var/cache/raspiblitz/hdd-inspect/legacy-wifi
+                    fi
+
                     # make copy of SSH keys to RAMDISK (if available)
                     cp -a ${mountPath}/app-data/sshd /var/cache/raspiblitz/hdd-inspect 2>/dev/null
                     cp -a ${mountPath}/app-data/ssh-root /var/cache/raspiblitz/hdd-inspect 2>/dev/null
@@ -410,11 +446,6 @@ if [ "$action" = "status" ]; then
                         echo "#    * SSH keys copied to RAMDISK"
                     fi
 
-                    # make copy of raspiblitz.setup to RAMDISK (if available from former systemcopy)
-                    cp -a ${mountPath}/app-data/raspiblitz.setup /var/cache/raspiblitz/hdd-inspect/raspiblitz.setup 2>/dev/null
-                    if [ -f "/var/cache/raspiblitz/hdd-inspect/raspiblitz.setup" ]; then
-                        echo "#    * raspiblitz.setup copied to RAMDISK"
-                    fi
 
                 fi
             fi
@@ -441,7 +472,7 @@ if [ "$action" = "status" ]; then
     biggerSizeGB=""
     if [ -n "${storageDevice}" ]; then
         # get a list of all connected drives >7GB ordered by size (biggest first)
-        listOfBiggerDevices=$(lsblk -dno NAME,SIZE | grep -E "^(sd|nvme)" | \
+        listOfBiggerDevices=$(lsblk -dno NAME,SIZE | grep -E "^(sd|vd|nvme)" | \
         awk '{ 
         size=$2
         if(size ~ /T/) { 
@@ -485,7 +516,7 @@ if [ "$action" = "status" ]; then
         echo "# PROPOSING LAYOUT ..."
 
         # get a list of all connected drives >31GB ordered by size (biggest first)
-        listOfDevices=$(lsblk -dno NAME,SIZE | grep -E "^(sd|nvme)" | \
+        listOfDevices=$(lsblk -dno NAME,SIZE | grep -E "^(sd|vd|nvme)" | \
         awk '{ 
         size=$2
         if(size ~ /T/) { 
@@ -711,6 +742,27 @@ if [ "$action" = "status" ]; then
         biggerDeviceName=$(find_by_id_filename "${biggerDevice}")
     fi
 
+    # Bind a pending setup decision to the inspected devices and this kernel's
+    # disk instances. Names alone may be reused after hot-plug.
+    setupDriveIdentity=""
+    if [ -n "$storageDevice" ]; then
+        driveInventory=""
+        inventoryComplete=1
+        for inspectedDevice in "$storageDevice" "$dataDevice" "$systemDevice"; do
+            if [ -z "$inspectedDevice" ]; then driveInventory+="none;"; continue; fi
+            if ! IFS= read -r diskSequence < "/sys/class/block/$inspectedDevice/diskseq" ||
+               ! [[ "$diskSequence" =~ ^[0-9]+$ ]] ||
+               ! layout=$(lsblk -rn -o NAME,TYPE,MAJ:MIN,PARTUUID "/dev/$inspectedDevice"); then
+                inventoryComplete=0
+                break
+            fi
+            driveInventory+="$inspectedDevice:$diskSequence:$layout;"
+        done
+        if [ "$inventoryComplete" = 1 ]; then
+            setupDriveIdentity=$(printf '%s' "$driveInventory" | sha256sum | cut -d' ' -f1)
+        fi
+    fi
+
     # count number of partitions
     storagePartitionsCount=0
     systemPartitionsCount=0
@@ -866,6 +918,7 @@ if [ "$action" = "status" ]; then
     # output the result
     echo "scenario='${scenario}'"
     echo "scenarioSystemCopy='${systemCopy}'"
+    echo "setupDriveIdentity='${setupDriveIdentity}'"
     echo "storageDevice='${storageDevice}'"
     echo "storageDeviceName='${storageDeviceName}'"
     echo "storageSizeGB='${storageSizeGB}'"
@@ -879,6 +932,7 @@ if [ "$action" = "status" ]; then
     echo "storagePartitionsCount='${storagePartitionsCount}'"
     echo "storageMountedPath='${storageMountedPath}'"
     echo "storageBlockchainGB='${storageBlockchainGB}'"
+    echo "storageHasReusableBlocks='${storageHasReusableBlocks}'"
     echo "storageMigration='${storageMigration}'"
     echo "storageUnusedSpacePercent='${storageUnusedPercent}'"
     echo "systemDevice='${systemDevice}'"
@@ -928,6 +982,7 @@ if [ "$action" = "status" ]; then
         /home/admin/_cache.sh set "system_setup_storageSizeGB" "${storageSizeGB}"
         /home/admin/_cache.sh set "system_setup_storageWarning" "${storageWarning}"
         /home/admin/_cache.sh set "system_setup_storageBlockchainGB" "${storageBlockchainGB}"
+        /home/admin/_cache.sh set system_setup_storageHasReusableBlocks "$storageHasReusableBlocks"
         /home/admin/_cache.sh set "system_setup_storageMigration" "${storageMigration}"
         /home/admin/_cache.sh set "system_setup_storagePartitionsCount" "${storagePartitionsCount}"
         /home/admin/_cache.sh set "system_setup_systemDevice" "${systemDevice}"
@@ -1452,8 +1507,8 @@ if [ "$action" = "copy-system" ]; then
     
     if [ "${computerType}" = "raspberrypi" ]; then
         echo "# .. boot rsync start" >> ${logFile}
-        echo "boot" > /var/cache/raspiblitz/temp/progress.txt
-        rsync -axHAX --delete --info=progress2 ${bootPath} /mnt/disk_boot/ 2>&1 | stdbuf -oL tr '\r' '\n' | grep --line-buffered '%' | stdbuf -oL sed -n 's/.* \([0-9]\+\)% .*/\1%/p' >> /var/cache/raspiblitz/temp/progress.txt
+        echo "boot" > /run/raspiblitz-setup/progress.txt
+        rsync -axHAX --delete --info=progress2 ${bootPath} /mnt/disk_boot/ 2>&1 | stdbuf -oL tr '\r' '\n' | grep --line-buffered '%' | stdbuf -oL sed -n 's/.* \([0-9]\+\)% .*/\1%/p' >> /run/raspiblitz-setup/progress.txt
         if [ $? -ne 0 ]; then
             echo "error='fail on boot copy'"
             exit 1
@@ -1485,13 +1540,14 @@ if [ "$action" = "copy-system" ]; then
     echo "# DEBUG: Partition count after mounting system: ${afterMountSystemPartitionCount}" >> ${logFile}
     
     echo "# .. system rsync start" >> ${logFile}
-    echo "system" > /var/cache/raspiblitz/temp/progress.txt
+    echo "system" > /run/raspiblitz-setup/progress.txt
     rsync -axHAX --delete\
         --exclude=/dev/* \
         --exclude=/proc/* \
         --exclude=/sys/* \
         --exclude=/tmp/* \
         --exclude=/run/* \
+        --exclude=/root/.raspiblitz-setup-resume \
         --exclude=/mnt/* \
         --exclude=/media/* \
         --exclude=${bootPath}/* \
@@ -1499,13 +1555,33 @@ if [ "$action" = "copy-system" ]; then
         --exclude=/var/cache/* \
         --exclude=/var/tmp/* \
         --exclude=/var/log/* \
-        --info=progress2 / /mnt/disk_system/ 2>&1 | stdbuf -oL tr '\r' '\n' | grep --line-buffered '%' | stdbuf -oL sed -n 's/.* \([0-9]\+\)% .*/\1%/p' >> /var/cache/raspiblitz/temp/progress.txt
+        --info=progress2 / /mnt/disk_system/ 2>&1 | stdbuf -oL tr '\r' '\n' | grep --line-buffered '%' | stdbuf -oL sed -n 's/.* \([0-9]\+\)% .*/\1%/p' >> /run/raspiblitz-setup/progress.txt
                                                  
-    if [ $? -ne 0 ]; then
+    if [ "${PIPESTATUS[0]}" -ne 0 ]; then
         echo "error='fail on system copy'"
         exit 1
     fi
     echo "# OK - System copied" >> ${logFile}
+
+    if [ "$4" = --resume-setup ]; then
+        # Persist the operator's choices on the new, trusted SYSTEM only.
+        # Never import a shell record from removable DATA or the public cache.
+        if ! findmnt -n -S "/dev/$systemPartition" -M /mnt/disk_system >/dev/null ||
+           [ ! -d /mnt/disk_system/root ] || [ -L /mnt/disk_system/root ]; then
+            echo "error='cannot verify system partition for setup handoff'"
+            exit 1
+        fi
+        resume=$(mktemp /mnt/disk_system/root/.raspiblitz-setup.XXXXXXXX) || exit 1
+        if ! { sed '/^systemCopy=/d' /run/raspiblitz-setup/raspiblitz.setup > "$resume" &&
+               printf '\nsystemCopy=done\n' >> "$resume" &&
+               sync "$resume" &&
+               mv -fT -- "$resume" /mnt/disk_system/root/.raspiblitz-setup-resume &&
+               sync -f /mnt/disk_system; }; then
+            rm -f -- "$resume"
+            echo "error='cannot persist setup handoff on the new system'"
+            exit 1
+        fi
+    fi
 
     # DEBUG: Log partition count after system copy
     afterSystemCopyPartitionCount=$(partx -g /dev/"${actionDevice}" 2>/dev/null | wc -l)
@@ -1625,7 +1701,7 @@ EOF
         echo "# DEBUG: Partition count after final umount: ${afterFinalUmountPartitionCount}" >> ${logFile}
     fi
 
-    rm /var/cache/raspiblitz/temp/progress.txt
+    rm /run/raspiblitz-setup/progress.txt
     
     # DEBUG: Log final partition count
     finalPartitionCount=$(partx -g /dev/"${actionDevice}" 2>/dev/null | wc -l)
@@ -2199,117 +2275,78 @@ if [ "$action" = "recover" ] || [ "$action" = "clean" ]; then
         fi
         if [ "${actionType}" = "STORAGE" ]; then
             
-            # DEBUG: Log partition count before clean storage operations
-            beforeCleanStorageCount=$(partx -g /dev/"${actionDevice}" 2>/dev/null | wc -l)
-            echo "# DEBUG CLEAN STORAGE: Partition count before clean operations: ${beforeCleanStorageCount}" >> ${logFile}
-            
-            # check first partition for storage
-            mkdir -p /mnt/disk_storage 2>/dev/null
-            mount /dev/${actionDevicePartitionBase}1 /mnt/disk_storage 2>/dev/null
-            
-            # DEBUG: Log partition count after attempting to mount partition 1
-            afterMountAttemptCount=$(partx -g /dev/"${actionDevice}" 2>/dev/null | wc -l)
-            echo "# DEBUG CLEAN STORAGE: Partition count after mount attempt partition 1: ${afterMountAttemptCount}" >> ${logFile}
-            
-            # check if /mnt/disk_storage/app-storage exists
-            if [ ! -d "/mnt/disk_storage/app-storage" ]; then
-                # multi partion layout
-                umount /mnt/disk_storage 2>/dev/null
-                
-                # DEBUG: Log partition count after umount partition 1
-                afterUmount1Count=$(partx -g /dev/"${actionDevice}" 2>/dev/null | wc -l)
-                echo "# DEBUG CLEAN STORAGE: Partition count after umount partition 1: ${afterUmount1Count}" >> ${logFile}
-                
-                echo "# .. formating boot & system partition" >> ${logFile}
-                echo "# - format: boot(/dev/${actionDevicePartitionBase}1)" >> ${logFile}
-                wipefs -a /dev/${actionDevicePartitionBase}1 >> ${logFile}
-                
-                # DEBUG: Log partition count after wipefs partition 1
-                afterWipeP1Count=$(partx -g /dev/"${actionDevice}" 2>/dev/null | wc -l)
-                echo "# DEBUG CLEAN STORAGE: Partition count after wipefs partition 1: ${afterWipeP1Count}" >> ${logFile}
-                
-                mkfs.fat -F 32 /dev/${actionDevicePartitionBase}1 >> ${logFile}
-                
-                # DEBUG: Log partition count after mkfs partition 1
-                afterMkfsP1Count=$(partx -g /dev/"${actionDevice}" 2>/dev/null | wc -l)
-                echo "# DEBUG CLEAN STORAGE: Partition count after mkfs partition 1: ${afterMkfsP1Count}" >> ${logFile}
-                
-                echo "# - format: system(/dev/${actionDevicePartitionBase}2)" >> ${logFile}
-                wipefs -a /dev/${actionDevicePartitionBase}2 >> ${logFile}
-                
-                # DEBUG: Log partition count after wipefs partition 2
-                afterWipeP2Count=$(partx -g /dev/"${actionDevice}" 2>/dev/null | wc -l)
-                echo "# DEBUG CLEAN STORAGE: Partition count after wipefs partition 2: ${afterWipeP2Count}" >> ${logFile}
-                
-                mkfs -t ext4  /dev/${actionDevicePartitionBase}2 >> ${logFile}
-                
-                # DEBUG: Log partition count after mkfs partition 2
-                afterMkfsP2Count=$(partx -g /dev/"${actionDevice}" 2>/dev/null | wc -l)
-                echo "# DEBUG CLEAN STORAGE: Partition count after mkfs partition 2: ${afterMkfsP2Count}" >> ${logFile}
-                
-                echo "# - mount: storage(/dev/${actionDevicePartitionBase}3)" >> ${logFile}
-                mount /dev/${actionDevicePartitionBase}3 /mnt/disk_storage >> ${logFile}
-                
-                # DEBUG: Log partition count after mounting partition 3
-                afterMountP3Count=$(partx -g /dev/"${actionDevice}" 2>/dev/null | wc -l)
-                echo "# DEBUG CLEAN STORAGE: Partition count after mounting partition 3: ${afterMountP3Count}" >> ${logFile}
-                
-                echo "storagePartition='${actionDevicePartitionBase}3'"
-                echo "# storagePartition(${actionDevicePartitionBase}3)" >> ${logFile}
-                if [ $? -ne 0 ]; then
-                    echo "error='failed to mount /dev/${actionDevicePartitionBase}3'" >> ${logFile}
-                    echo "error='failed to mount storage partition (1)'"
+            # Validate the partition we will keep before formatting or deleting anything.
+            case "$initialRecoverPartitionCount" in
+                1) partition="${actionDevicePartitionBase}1" ;;
+                3) partition="${actionDevicePartitionBase}3" ;;
+                *) echo "error='unsupported partition layout for keeping blockchain'"; exit 1 ;;
+            esac
+            if ! mounts=$(lsblk -nr -o MOUNTPOINTS -- "/dev/$actionDevice") || [[ "$mounts" =~ [^[:space:]] ]]; then
+                echo "error='storage or a child partition is mounted'"
+                exit 1
+            fi
+            storageMount=$(mktemp -d) || { echo "error='cannot prepare storage mount'"; exit 1; }
+            trap 'if mountpoint -q "$storageMount"; then umount "$storageMount"; fi; rmdir -- "$storageMount"' EXIT
+            # Do not treat arbitrary sibling partitions as erasable boot and SYSTEM.
+            # Only reuse empty placeholders. Existing boot or system contents
+            # require a separate recovery decision; this path never reformats them.
+            if [ "$initialRecoverPartitionCount" = 3 ]; then
+                if [ "$(blkid -s TYPE -o value "/dev/${actionDevicePartitionBase}1")" != vfat ] ||
+                   [ "$(blkid -s TYPE -o value "/dev/${actionDevicePartitionBase}2")" != ext4 ] ||
+                   [ "$(blkid -s TYPE -o value "/dev/$partition")" != ext4 ]; then
+                    echo "error='unexpected boot or system partition type; keeping all partitions'"
                     exit 1
                 fi
-                if [ ! -d "/mnt/disk_storage/app-storage" ]; then
-                    echo "error='to /app-storage on /dev/${actionDevicePartitionBase}3'" >> ${logFile}
-                    echo "error='failed to mount storage partition (2)'"
-                    exit 1
-                fi
-            else
-                echo "storagePartition='${actionDevicePartitionBase}1'"
-                echo "# storagePartition(${actionDevicePartitionBase}1)" >> ${logFile}
+                for sibling in 1 2; do
+                    probeOptions=ro
+                    if [ "$sibling" = 2 ]; then probeOptions=ro,noload; fi
+                    if ! mount -o "$probeOptions" "/dev/${actionDevicePartitionBase}$sibling" "$storageMount"; then
+                        echo "error='cannot inspect boot or system partition; keeping all partitions'"
+                        exit 1
+                    fi
+                    if ! firstEntry=$(find "$storageMount" -mindepth 1 -maxdepth 1 ! -name lost+found -print -quit); then
+                        echo "error='cannot inspect partition contents; keeping all partitions'"
+                        exit 1
+                    fi
+                    if [ -n "$firstEntry" ]; then
+                        echo "error='boot or system partition has data; choose recovery or inspect it separately'"
+                        exit 1
+                    fi
+                    if ! umount "$storageMount"; then
+                        echo "error='cannot unmount inspected partition'"
+                        exit 1
+                    fi
+                done
             fi
-            # in both setups /mnt/disk_storage/app-storage should exist
-            # delete all data in /mnt/disk_storage except for /mnt/disk_storage/app-storage
-            # Cleaning storage partition - preserving app-storage
-            echo "# Cleaning storage partition - preserving blockchain (blocks & chainstate)" >> ${logFile}
-            
-            # Alte Logik löschte versehentlich chainstate. Neu:
-            # 1. Auf Root der Partition alles löschen außer app-storage
-            find /mnt/disk_storage -mindepth 1 -maxdepth 1 \
-                -not -name "app-storage" -exec rm -rf {} \;
-            # 2. In app-storage alles löschen außer bitcoin
-            find /mnt/disk_storage/app-storage -mindepth 1 -maxdepth 1 \
-                -not -name "bitcoin" -exec rm -rf {} \;
-            # 3. In bitcoin alles löschen außer blocks und chainstate (beides behalten)
-            if [ -d /mnt/disk_storage/app-storage/bitcoin ]; then
-              find /mnt/disk_storage/app-storage/bitcoin -mindepth 1 -maxdepth 1 \
-                -not -name "blocks" -not -name "chainstate" -exec rm -rf {} \;
+            if [ "$(blkid -s TYPE -o value "/dev/$partition")" != ext4 ] ||
+               ! mount -t ext4 -o ro,noload "/dev/$partition" "$storageMount" || ! has_reusable_blocks "$storageMount"; then
+                echo "error='no reusable RaspiBlitz block files on the selected storage partition'"
+                exit 1
             fi
-
-            # Logging nach Cleanup
-            ls -la /mnt/disk_storage >> ${logFile}
-            ls -la /mnt/disk_storage/app-storage >> ${logFile}
-            ls -la /mnt/disk_storage/app-storage/bitcoin >> ${logFile}
-
-            # DEBUG: Log partition count after cleaning operations
-            afterCleaningCount=$(partx -g /dev/"${actionDevice}" 2>/dev/null | wc -l)
-            echo "# DEBUG CLEAN STORAGE: Partition count after cleaning operations: ${afterCleaningCount}" >> ${logFile}
-
-            # Create fresh app-data directory if needed with combined data
-            if [ ${actionCombinedData} -eq 1 ]; then
-                mkdir -p /mnt/disk_storage/app-data
+            # Verify the same device again after switching out of the no-journal probe.
+            verifiedDevice=$(stat -c %d "$storageMount")
+            if ! umount "$storageMount" ||
+               ! mount -t ext4 "/dev/$partition" "$storageMount" ||
+               [ "$(stat -c %d "$storageMount")" != "$verifiedDevice" ] || ! has_reusable_blocks "$storageMount"; then
+                echo "error='could not reopen the verified storage partition for writing'"
+                exit 1
             fi
-            
-            # Unmount after cleaning
-            umount /mnt/disk_storage
-            
-            # DEBUG: Log partition count after final umount
-            afterFinalUmountCleanCount=$(partx -g /dev/"${actionDevice}" 2>/dev/null | wc -l)
-            echo "# DEBUG CLEAN STORAGE: Partition count after final umount: ${afterFinalUmountCleanCount}" >> ${logFile}
-            
-            rm -rf /mnt/disk_storage
+            echo "# Cleaning $partition, preserving blocks and chainstate" >> "$logFile"
+            if ! { find "$storageMount" -mindepth 1 -maxdepth 1 ! -name app-storage -exec rm -rf -- {} + &&
+                   find "$storageMount/app-storage" -mindepth 1 -maxdepth 1 ! -name bitcoin -exec rm -rf -- {} + &&
+                   find "$storageMount/app-storage/bitcoin" -mindepth 1 -maxdepth 1 ! -name blocks ! -name chainstate -exec rm -rf -- {} +; }; then
+                echo "error='failed to clean storage while keeping blockchain'"
+                exit 1
+            fi
+            if [ "$actionCombinedData" = 1 ] && ! mkdir -p "$storageMount/app-data"; then
+                echo "error='failed to create combined data directory'"
+                exit 1
+            fi
+            if ! umount "$storageMount"; then
+                echo "error='failed to unmount cleaned storage'"
+                exit 1
+            fi
+            echo "storagePartition='$partition'"
         fi
     fi
 
@@ -2508,6 +2545,7 @@ if [ "$1" = "migration" ] && [ "$2" = "hdd" ]; then
         /home/admin/_cache.sh set hddMigrateDeviceFrom "${storageDevice}"
         /home/admin/_cache.sh set hddMigrateDeviceTo "${biggerDevice}"  
         /home/admin/_cache.sh set system_setup_storageBlockchainGB "0"
+        /home/admin/_cache.sh set system_setup_storageHasReusableBlocks "0"
         /home/admin/_cache.sh set system_setup_askSystemCopy "${scenarioSystemCopy}"  
 
         # return 0 to indicate success and let calling script finish
@@ -2517,7 +2555,7 @@ if [ "$1" = "migration" ] && [ "$2" = "hdd" ]; then
     if [ "${action}" = "run" ]; then
 
         echo "### MIGRATING HDD"
-        echo "# see /var/cache/raspiblitz/temp/progress.txt for progress"
+        echo "# see /run/raspiblitz-setup/progress.txt for progress"
 
         # get source hdd of migration
         hddMigrateDeviceFrom=$4
@@ -2613,9 +2651,9 @@ if [ "$1" = "migration" ] && [ "$2" = "hdd" ]; then
         fi
 
         echo "# rsync storage from source to target ..."
-        echo "chain" > /var/cache/raspiblitz/temp/progress.txt
+        echo "chain" > /run/raspiblitz-setup/progress.txt
         mkdir -p /mnt/migrate_storage/app-storage 2>/dev/null
-        rsync -ah --info=progress2 /mnt/migrate_source/app-storage/ /mnt/migrate_storage/app-storage/ 2>&1 | stdbuf -oL tr '\r' '\n' | grep --line-buffered '%' | stdbuf -oL sed -n 's/.* \([0-9]\+\)% .*/\1%/p' >> /var/cache/raspiblitz/temp/progress.txt
+        rsync -ah --info=progress2 /mnt/migrate_source/app-storage/ /mnt/migrate_storage/app-storage/ 2>&1 | stdbuf -oL tr '\r' '\n' | grep --line-buffered '%' | stdbuf -oL sed -n 's/.* \([0-9]\+\)% .*/\1%/p' >> /run/raspiblitz-setup/progress.txt
         if [ $? -ne 0 ]; then
             echo "error='failed to rsync storage'"
             exit 1
@@ -2625,8 +2663,8 @@ if [ "$1" = "migration" ] && [ "$2" = "hdd" ]; then
         if [ -d /mnt/migrate_source/bitcoin ] && [ ! -L /mnt/migrate_source/bitcoin ]; then
             echo "# rsync bitcoin from source to target ..."
             mkdir -p /mnt/migrate_storage/app-storage/bitcoin 2>/dev/null
-            echo "bitcoin" > /var/cache/raspiblitz/temp/progress.txt
-            rsync -ah --info=progress2 /mnt/migrate_source/bitcoin/ /mnt/migrate_storage/app-storage/bitcoin/ 2>&1 | stdbuf -oL tr '\r' '\n' | grep --line-buffered '%' | stdbuf -oL sed -n 's/.* \([0-9]\+\)% .*/\1%/p' >> /var/cache/raspiblitz/temp/progress.txt
+            echo "bitcoin" > /run/raspiblitz-setup/progress.txt
+            rsync -ah --info=progress2 /mnt/migrate_source/bitcoin/ /mnt/migrate_storage/app-storage/bitcoin/ 2>&1 | stdbuf -oL tr '\r' '\n' | grep --line-buffered '%' | stdbuf -oL sed -n 's/.* \([0-9]\+\)% .*/\1%/p' >> /run/raspiblitz-setup/progress.txt
             if [ $? -ne 0 ]; then
                 echo "error='failed to rsync bitcoin'"
                 exit 1
@@ -2658,8 +2696,8 @@ if [ "$1" = "migration" ] && [ "$2" = "hdd" ]; then
 
         echo "# rsync data from source to target ..."
         mkdir -p /mnt/migrate_data/app-data 2>/dev/null
-        echo "data" > /var/cache/raspiblitz/temp/progress.txt
-        rsync -ah --info=progress2 /mnt/migrate_source/app-data/ /mnt/migrate_data/app-data/ 2>&1 | stdbuf -oL tr '\r' '\n' | grep --line-buffered '%' | stdbuf -oL sed -n 's/.* \([0-9]\+\)% .*/\1%/p' >> /var/cache/raspiblitz/temp/progress.txt
+        echo "data" > /run/raspiblitz-setup/progress.txt
+        rsync -ah --info=progress2 /mnt/migrate_source/app-data/ /mnt/migrate_data/app-data/ 2>&1 | stdbuf -oL tr '\r' '\n' | grep --line-buffered '%' | stdbuf -oL sed -n 's/.* \([0-9]\+\)% .*/\1%/p' >> /run/raspiblitz-setup/progress.txt
         if [ $? -ne 0 ]; then
             echo "error='failed to rsync data'"
             exit 1
@@ -2669,7 +2707,7 @@ if [ "$1" = "migration" ] && [ "$2" = "hdd" ]; then
         if [ -d /mnt/migrate_source/lnd ] && [ ! -L /mnt/migrate_source/lnd ]; then
             echo "# moving lnd from source to target ..."
             mkdir -p /mnt/migrate_data/app-data/lnd 2>/dev/null
-            echo "lnd" > /var/cache/raspiblitz/temp/progress.txt
+            echo "lnd" > /run/raspiblitz-setup/progress.txt
 
             # use rsync to move files (hidden & merge directories)
             rsync -a --remove-source-files "/mnt/migrate_source/lnd/" "/mnt/migrate_data/app-data/lnd/"
@@ -2691,7 +2729,7 @@ if [ "$1" = "migration" ] && [ "$2" = "hdd" ]; then
             echo "# rsync tor from source to target ..."
             rm -f /mnt/migrate_source/tor/*.log*
             mkdir -p /mnt/migrate_data/app-data/tor 2>/dev/null
-            echo "tor" > /var/cache/raspiblitz/temp/progress.txt
+            echo "tor" > /run/raspiblitz-setup/progress.txt
             rsync -a --remove-source-files --prune-empty-dirs /mnt/migrate_source/tor/ /mnt/migrate_data/app-data/tor/
             if [ $? -ne 0 ]; then
                 echo "error='failed to rsync tor'"
@@ -2733,7 +2771,7 @@ if [ "$1" = "migration" ] && [ "$2" = "hdd" ]; then
         rm -rf /mnt/migrate_source
         rm -rf /mnt/migrate_storage
         rm -rf /mnt/migrate_data
-        rm -rf /var/cache/raspiblitz/temp/progress.txt
+        rm -rf /run/raspiblitz-setup/progress.txt
 
         exit 0
     fi

@@ -141,15 +141,24 @@ patch()
       echo
       echo "#######################################################"
       echo "### UPDATE BLITZ --> SCRIPTS (code)"
-      /home/admin/config.scripts/blitz.github.sh -run
+      if ! /home/admin/config.scripts/blitz.github.sh -run; then
+        whiptail --title "Patch failed" --msgbox "Could not sync the RaspiBlitz scripts. Check the Git output and retry." 9 56
+        exit 1
+      fi
       echo
       echo "#######################################################"
       echo "### UPDATE BLITZ --> API"
-      sudo /home/admin/config.scripts/blitz.web.api.sh update-code
+      if [ -f /etc/systemd/system/blitzapi.service ] && ! sudo /home/admin/config.scripts/blitz.web.api.sh update-code; then
+        whiptail --title "Patch failed" --msgbox "The Web API update failed. Check the updater output and retry." 9 56
+        exit 1
+      fi
       echo
       echo "#######################################################"
       echo "### UPDATE BLITZ --> WEBUI"
-      sudo /home/admin/config.scripts/blitz.web.ui.sh update
+      if [ -d /home/blitzapi/blitz_web ] && ! sudo /home/admin/config.scripts/blitz.web.ui.sh update; then
+        whiptail --title "Patch failed" --msgbox "The WebUI update failed. Check the updater output and retry." 9 56
+        exit 1
+      fi
       sleep 5
       whiptail --title " Patching/Syncing " --yes-button "Reboot" --no-button "Skip Reboot" --yesno "  OK patching/syncing done.
 
@@ -259,14 +268,14 @@ Do you really want to update LND now?
         echo "# cancel update"
         exit 0
       fi
-      # if loop is installed remove
-      if [ "${loop}" == "on" ]; then
-        sudo -u admin /home/admin/config.scripts/bonus.loop.sh off
-      fi
       sudo -u admin /home/admin/config.scripts/lnd.update.sh verified
       if [ $? -ne 0 ]; then
         whiptail --title "ERROR" --msgbox "LND update failed" 8 30
       else
+        # Apply the compatibility change only after the verified update succeeds.
+        if [ "${loop}" = "on" ]; then
+          sudo -u admin /home/admin/config.scripts/bonus.loop.sh off
+        fi
         whiptail \
          --title " LND update " \
          --yes-button "Reboot" \
@@ -409,9 +418,25 @@ Do you really want to update Core Lightning now?
   esac
 }
 
+resumeBitcoinUpdate() {
+  echo "# starting the bitcoind.service .."
+  sudo systemctl start bitcoind || return 1
+  if systemctl is-enabled --quiet joinmarket-wallet.service; then
+    sudo systemctl start joinmarket-wallet.service || return 1
+    if [ "$1" = "1" ]; then
+      sudo systemctl start joinmarket-api.service || return 1
+    fi
+  fi
+}
+
 bitcoinUpdate() {
   # get bitcoin info
   source <(sudo -u admin /home/admin/config.scripts/bitcoin.update.sh info)
+
+  local resumeJam=0
+  if systemctl is-active --quiet joinmarket-api.service; then
+    resumeJam=1
+  fi
 
   # bitcoin update options
   OPTIONS=()
@@ -477,9 +502,8 @@ By default a reboot is advised.
         exit 1
       else
         echo "# SKIP REBOOT"
-        echo "# starting the bitcoind.service .."
-        sudo systemctl start bitcoind
-        exit 0
+        resumeBitcoinUpdate "$resumeJam"
+        exit $?
       fi
       sleep 8
       ;;
@@ -518,9 +542,8 @@ By default a reboot is advised.
           exit 1
         else
           echo "# SKIP REBOOT"
-          echo "# starting the bitcoind.service .."
-          sudo systemctl start bitcoind
-          exit 0
+          resumeBitcoinUpdate "$resumeJam"
+          exit $?
         fi
       fi
       ;;
@@ -545,13 +568,34 @@ By default a reboot is advised.
           exit 1
         else
           echo "# SKIP REBOOT"
-          echo "# starting the bitcoind.service .."
-          sudo systemctl start bitcoind
-          exit 0
+          resumeBitcoinUpdate "$resumeJam"
+          exit $?
         fi
       fi
       ;;
   esac
+}
+
+albyhubUpdate() {
+  whiptail --title " Update Alby Hub " \
+  --yes-button "Update" \
+  --no-button "Cancel" \
+  --yesno "Update Alby Hub to the latest upstream release now?" 9 62
+  if [ "$?" != "0" ]; then
+    exit 0
+  fi
+
+  clear
+  if /home/admin/config.scripts/bonus.albyhub.sh update; then
+    echo
+    echo "OK Alby Hub update done."
+  else
+    echo
+    echo "FAIL Alby Hub update failed."
+  fi
+  echo "PRESS ENTER to continue"
+  read key
+  exit 0
 }
 
 # quick call by parameter
@@ -608,6 +652,10 @@ if [ "${BTCPayServer}" == "on" ]; then
   OPTIONS+=(BTCPAY "Update BTCPayServer")
 fi
 
+if [ "${LNBits}" == "on" ]; then
+  OPTIONS+=(LNBITS "Update LNbits")
+fi
+
 if [ "${sphinxrelay}" == "on" ]; then
   OPTIONS+=(SPHINX "Update Sphinx Server Relay")
 fi
@@ -618,6 +666,10 @@ fi
 
 if [ "${jam}" == "on" ]; then
   OPTIONS+=(JAM "Update Jam (JoinMarket WebUI)")
+fi
+
+if [ "${jam2}" == "on" ]; then
+  OPTIONS+=(JAM2 "Update jam2 (Jam v2 on JoinMarket-NG)")
 fi
 
 if [ "${runBehindTor}" == "on" ]; then
@@ -676,6 +728,18 @@ case $CHOICE in
   BTCPAY)
     /home/admin/config.scripts/bonus.btcpayserver.sh update
     ;;
+  LNBITS)
+    while true; do
+      /home/admin/config.scripts/bonus.lnbits.sh update --menu
+      result=$?
+      [ "$result" = 20 ] && continue
+      if [ "$result" = 0 ]; then
+        echo "PRESS ENTER to continue"
+        read -r key
+      fi
+      break
+    done
+    ;;
   SPHINX)
     /home/admin/config.scripts/bonus.sphinxrelay.sh update
     ;;
@@ -687,5 +751,8 @@ case $CHOICE in
     ;;
   JAM)
     /home/admin/config.scripts/bonus.jam.sh update
+    ;;
+  JAM2)
+    sudo /home/admin/config.scripts/bonus.jam2.sh update
     ;;
 esac

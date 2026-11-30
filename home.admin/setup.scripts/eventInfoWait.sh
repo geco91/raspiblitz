@@ -24,8 +24,8 @@ contentWords=($2)
 contentString=$2
 
 # get progress if available
-progresstype=$(head -n 1 /var/cache/raspiblitz/temp/progress.txt 2>/dev/null)
-progress=$(tail -n 1 /var/cache/raspiblitz/temp/progress.txt 2>/dev/null)
+progresstype=$(head -n 1 /run/raspiblitz-setup/progress.txt 2>/dev/null)
+progress=$(tail -n 1 /run/raspiblitz-setup/progress.txt 2>/dev/null)
 
 # 3rd PARAMETER (optional): Place of display - could be "lcd" or "ssh" (defalt)
 mode=$3
@@ -51,6 +51,26 @@ backtitle="${codeVersion}-${codeRelease} ${eventID} ${internet_localip} ${temp_i
 ################################################
 
 if [ "${eventID}" == "starting" ] || [ "${eventID}" == "system-init" ]; then
+
+    # Early boot may still be probing storage or connectivity. Report a known
+    # loss of carrier while preserving the startup screen if link state is unknown.
+    if [ "${mode}" = "lcd" ]; then
+        linkDown=0
+        for iface in /sys/class/net/*; do
+            [ -e "$iface/device" ] || continue
+            case "$(cat "$iface/carrier" 2>/dev/null)" in
+                1) linkDown=0; break ;;
+                0) linkDown=1 ;;
+            esac
+        done
+        if [ "$linkDown" = 1 ]; then
+            dialog --backtitle "${backtitle}" --cr-wrap --infobox "
+No network link
+Check the Ethernet cable or Wi-Fi.
+" 6 39
+            exit 0
+        fi
+    fi
 
     dialog --backtitle "${backtitle}" --cr-wrap --infobox "
 Starting RaspiBlitz
@@ -162,8 +182,9 @@ elif [ "${eventID}" == "walletlocked" ] && [ "${mode}" == "lcd" ]; then
     dialog --backtitle "${backtitle}" --cr-wrap --infobox "
 Lightning Wallet Locked
 ssh admin@${internet_localip}
-Use your Password A
-" 7 41
+Log in with Password A.
+Unlock the wallet with Password C.
+" 8 41
 
 elif [ "${eventID}" == "copytarget" ] && [ "${mode}" == "lcd" ]; then
 
@@ -257,6 +278,12 @@ elif [ "${eventID}" == "shutdown" ]; then
 Shutting down - please wait.
 " 5 35
 
+elif [[ "$eventID" = noDHCP || "$eventID" = noIP-LAN || "$eventID" = noIP-WIFI ]] &&
+     [ -f /var/cache/raspiblitz/hdd-inspect/legacy-wifi ]; then
+    dialog --backtitle "${backtitle}" --cr-wrap --infobox "An older Wi-Fi backup was found.
+Connect Ethernet, or log in on the local console and run sudo nmtui to configure Wi-Fi.
+If the radio is unavailable, check the WLAN country." 9 56
+
 elif [ "${eventID}" == "noDHCP" ]; then
 
     # this event is mostly for LCD/HDMI display
@@ -314,6 +341,17 @@ Waiting for Network ...
 Not able to get local IP.
 LAN cable connected? WIFI lost?
 " 7 41
+
+elif [ "${eventID}" = "noInternet" ] && [ "${contentString}" = "Check resolvconf DNS settings" ]; then
+
+    dialog --backtitle "${backtitle}" --cr-wrap --infobox "
+Cannot resolve deb.debian.org.
+Set DNS in the VM/router DHCP settings or add
+nameserver <your DNS server IP> to
+/etc/resolvconf/resolv.conf.d/base
+and run: sudo resolvconf -u
+Setup retries automatically.
+" 10 51
 
 elif [ "${eventID}" = "noInternet" ]; then
 
