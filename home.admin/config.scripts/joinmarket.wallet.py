@@ -36,9 +36,13 @@ JOINMARKET_NETWORKS = {"mainnet": "main", "testnet": "test", "signet": "signet",
 
 def modern_core(version=None):
     if version is None:
-        result = subprocess.run(
-            ["/usr/local/bin/bitcoind", "--version"], capture_output=True, text=True, check=True
-        )
+        # Core can load the config and rewrite settings before printing its
+        # version. The systemd pre-start hook may be running as root.
+        with tempfile.TemporaryDirectory() as datadir:
+            result = subprocess.run(
+                ["/usr/local/bin/bitcoind", f"-datadir={datadir}", "-conf=/dev/null", "-nosettings", "--version"],
+                capture_output=True, text=True, check=True,
+            )
         match = re.search(r"^Bitcoin Core(?: daemon)? version v([0-9]+)\.", result.stdout)
     else:
         match = re.fullmatch(r"v?([0-9]+)\.[0-9]+(?:\.[0-9]+)?(?:rc[0-9]+)?", version)

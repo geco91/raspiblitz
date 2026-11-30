@@ -237,13 +237,16 @@ if [ "${action}" = "enable" ]; then
 
   # create tor dirs and set permissions
   echo -e "*** Create directories and set permissions ***"
-  sudo mkdir -pv "${tor_conf_dir}"/torrc.d "${tor_data_dir}"/sys/keys "${tor_data_dir}"/services "${tor_data_dir}"/onion_auth
-  sudo chmod -v 700 "${tor_data_dir}"
-  sudo chmod -v 755 "${tor_conf_dir}" "${tor_conf_dir}"/torrc.d
-  sudo chmod -v 644 "${torrc}" "${tor_conf_dir}"/torrc.d/*
-  # make sure its the correct owner
-  sudo chown -Rv debian-tor:debian-tor "${tor_data_dir}"
-  sudo chown -Rv root:root "${tor_conf_dir}"
+  sudo mkdir -p "${tor_conf_dir}/torrc.d" "${tor_data_dir}/sys/keys" "${tor_data_dir}/services" "${tor_data_dir}/onion_auth" || exit 1
+  # Configuration and runtime data share a parent. Limit root ownership to
+  # the parent and configuration subtree so Tor can open its DataDirectory.
+  sudo chown -hR debian-tor:debian-tor "${tor_data_dir}" || exit 1
+  sudo chown -h root:root "${tor_conf_dir}" || exit 1
+  sudo chown -hR root:root "${tor_conf_dir}/torrc.d" || exit 1
+  sudo chmod 755 "${tor_conf_dir}" "${tor_conf_dir}/torrc.d" || exit 1
+  sudo chmod 700 "${tor_data_dir}/sys" "${tor_data_dir}/sys/keys" "${tor_data_dir}/services" "${tor_data_dir}/onion_auth" || exit 1
+  sudo chmod 644 "${torrc}" || exit 1
+  sudo find "${tor_conf_dir}/torrc.d" -maxdepth 1 -type f -exec chmod 644 -- {} + || exit 1
 
   # create tor config if not existent
   if [ $(sudo grep -c "raspiblitz" ${torrc}) -lt 1 ]; then
@@ -315,10 +318,13 @@ profile system_tor flags=(attach_disconnected) {
   fi
 
   # enable tor services
-  sudo systemctl unmask tor@default
-  sudo systemctl daemon-reload
-  sudo systemctl enable --now tor@default
-  sudo systemctl restart tor@default
+  sudo systemctl unmask tor@default || exit 1
+  sudo systemctl daemon-reload || exit 1
+  sudo systemctl enable tor@default || exit 1
+  if systemctl is-failed --quiet tor@default; then
+    sudo systemctl reset-failed tor@default || exit 1
+  fi
+  sudo systemctl restart tor@default || exit 1
 
   echo
   exit

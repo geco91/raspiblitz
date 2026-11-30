@@ -52,11 +52,24 @@ class WalletMigrationTests(unittest.TestCase):
         self.assertIn("rpc_wallet_file = wallet.dat", self.config.read_text())
 
     def test_core_daemon_version(self):
-        with patch.object(migration.subprocess, "run") as version:
-            version.return_value.stdout = "Bitcoin Core daemon version v32.1.0\n"
+        probed_directories = []
+
+        def core_version(command, **kwargs):
+            self.assertEqual(command[0], "/usr/local/bin/bitcoind")
+            datadir_flag, conf_flag, settings_flag, version_flag = command[1:]
+            self.assertEqual((conf_flag, settings_flag, version_flag), ("-conf=/dev/null", "-nosettings", "--version"))
+            self.assertTrue(datadir_flag.startswith("-datadir="))
+            datadir = Path(datadir_flag.removeprefix("-datadir="))
+            self.assertTrue(datadir.is_dir())
+            self.assertEqual(list(datadir.iterdir()), [])
+            probed_directories.append(datadir)
+            return migration.subprocess.CompletedProcess(command, 0, stdout=next(versions))
+
+        versions = iter(("Bitcoin Core daemon version v32.1.0\n", "Bitcoin Core daemon version v29.2.0\n"))
+        with patch.object(migration.subprocess, "run", side_effect=core_version):
             self.assertTrue(migration.modern_core())
-            version.return_value.stdout = "Bitcoin Core daemon version v29.2.0\n"
             self.assertFalse(migration.modern_core())
+        self.assertTrue(all(not path.exists() for path in probed_directories))
 
     def test_empty_rpc_port_and_cookie_follow_existing_settings(self):
         self.config.write_text(

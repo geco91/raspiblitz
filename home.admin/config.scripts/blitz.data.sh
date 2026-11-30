@@ -805,6 +805,13 @@ if [ "$action" = "status" ]; then
     elif [ ${#storageMountedPath} -gt 0 ]  && [ ${#dataMountedPath} -gt 0 ] && [ ${#systemMountedPath} -gt 0 ]; then
         scenario="ready"
 
+    # A Pi can keep booting from its install medium after setup. In this
+    # layout the active USB root is reported as INSTALL, not a separate SYSTEM.
+    elif [[ "${computerType}" == raspberrypi && "${installDeviceActive}" == 1 &&
+            "${storageMountedPath}" == /mnt/disk_storage && "${dataMountedPath}" == /mnt/disk_data &&
+            -f "${dataMountedPath}/app-data/raspiblitz.conf" ]]; then
+        scenario="ready"
+
     # ready: RaspberryPi, Laptop or VM with patched thru USB drive
     elif [ ${#storageMountedPath} -gt 0 ] && [ ${combinedDataStorage} -eq 1 ]; then
         scenario="ready"
