@@ -916,6 +916,9 @@ systemctl enable background
 #######
 echo
 /home/admin/config.scripts/tor.install.sh install || exit 1
+# shellcheck source=home.admin/config.scripts/tor.build.sh
+source /home/admin/config.scripts/tor.build.sh || exit 1
+start_build_tor || exit 1
 
 ###########
 # BITCOIN #
@@ -986,6 +989,8 @@ echo "Additional local login accounts to review before distributing an image:"
 awk -F: '($3 == 0 && $1 != "root") || ($3 >= 1000 && $3 < 65534 && $1 != "pi" && $1 != "admin" && $7 !~ /(nologin|false)$/) {print "  " $1; found=1} END {if (!found) print "  (none)"}' /etc/passwd
 echo "Review root, admin, pi and any extra accounts for passwords, SSH keys and sudo access."
 echo "Keep intended accounts. For an unwanted account, review its files and access before removing it."
+
+stop_build_tor || exit 1
 
 # make sure that at least the code is available (also if no internet)
 echo "** DISPLAY(${display})"
