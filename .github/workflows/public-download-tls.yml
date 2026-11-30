@@ -3,7 +3,7 @@ name: Public download TLS
 on:
   push:
     branches:
-      - fix/public-download-ssl-verification
+      - dev
   pull_request:
   workflow_dispatch:
 

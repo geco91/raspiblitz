@@ -65,6 +65,11 @@ def setup_module():
     package('0.4.8.1', arch='i386')
     package('0.4.8.1', arch='arm64')
     Path('/home/admin/download').mkdir(parents=True)
+    logrotate_rule = ROOT / 'home.admin/assets/raspiblitz-tor.logrotate'
+    if logrotate_rule.is_file():
+        Path('/home/admin/assets').mkdir(exist_ok=True)
+        Path('/etc/logrotate.d').mkdir(exist_ok=True)
+        shutil.copyfile(logrotate_rule, Path('/home/admin/assets') / logrotate_rule.name)
     Path('/usr/bin/snowflake-client').touch()
     Path('/usr/bin/snowflake-proxy').touch()
     bindir = FIXTURE / 'bin'

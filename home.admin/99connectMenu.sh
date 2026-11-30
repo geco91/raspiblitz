@@ -26,7 +26,7 @@ fi
 if [ "${BTCPayServer}" == "on" ] && [ "${cl}" = "on" ]; then
   OPTIONS+=(BTCPAY-CLN "Show CLN connection string")
 fi
-OPTIONS+=(${network}RPC "Connect Specter Desktop or JoinMarket")
+OPTIONS+=(${network}RPC "Connect Specter Desktop, JoinMarket or JM-NG")
 bitcoin_conf=/mnt/hdd/app-data/bitcoin/bitcoin.conf
 bisq_dir=/mnt/hdd/app-data/tor/bisq
 bloom=OFF

@@ -107,22 +107,16 @@ echo "prechecks OK"  >> ${logFile}
 # this is the place if on a future version change
 # a conversion of config data or app data is needed
 
-# Check the recovered wallet only on the configured DATA mount (#5034).
-if [ "${chain:-main}" = main ]; then
-  dataMount=$(findmnt --first-only --noheadings --output TARGET --target "$(realpath -e -- "$configFile")")
-  case "$dataMount" in
-    /mnt/disk_data|/mnt/disk_storage|/mnt/hdd) ;;
-    *) dataMount="" ;;
-  esac
-  expectedSource=$(findmnt --fstab --evaluate --first-only --noheadings --output SOURCE --mountpoint "$dataMount")
-  expectedDevice=$(lsblk --nodeps --noheadings --raw --output MAJ:MIN -- "$expectedSource" 2>/dev/null)
-  if [ -z "$dataMount" ] || [ -z "$expectedDevice" ] ||
-     [ "$(findmnt --first-only --noheadings --output FSROOT --mountpoint "$dataMount")" != / ] ||
-     [ "$(realpath -e -- "$configFile")" != "$dataMount/app-data/raspiblitz.conf" ] ||
-     ! sudo -u bitcoin /home/admin/config.scripts/bitcoin.check.sh recover-wallet-access "$dataMount" "$expectedDevice" >> "${logFile}" 2>&1; then
-    /home/admin/config.scripts/blitz.error.sh _provision.update.sh "wallet-access" "Check the configured DATA mount and wallet directory in raspiblitz.log." "" "${logFile}"
-    exit 1
-  fi
+# Check the recovered wallet on the DATA device verified above (#5034).
+if [ "${chain:-main}" = main ] &&
+   ! sudo -u bitcoin /home/admin/config.scripts/bitcoin.check.sh recover-wallet-access "${dataMount}" "${expectedDevice}" >> "${logFile}" 2>&1; then
+  /home/admin/config.scripts/blitz.error.sh _provision.update.sh "wallet-access" "Check the configured DATA mount and wallet directory in raspiblitz.log." "" "${logFile}"
+  exit 1
+fi
+
+if ! /usr/bin/python3 /home/admin/config.scripts/joinmarket.wallet.py backup >> "${logFile}" 2>&1; then
+  /home/admin/config.scripts/blitz.error.sh _provision.update.sh "joinmarket-wallet-backup" "JoinMarket wallet backup failed" "See the provisioning log before retrying." "${logFile}"
+  exit 1
 fi
 
 # if old bitcoin.conf exists ...

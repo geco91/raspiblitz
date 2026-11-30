@@ -3,7 +3,7 @@ name: Test kernel dependency upgrades
 on:
   workflow_dispatch:
   push:
-    branches: ["v1.12"]
+    branches: ["dev"]
     paths:
       - "build_sdcard.sh"
       - "home.admin/_bootstrap.sh"
