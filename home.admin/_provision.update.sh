@@ -71,7 +71,7 @@ if [ -z "${hostname:-}" ]; then
     setupHostname=raspiblitz
   fi
   if ! /home/admin/config.scripts/blitz.conf.sh set hostname "${setupHostname}" "${configFile}" ||
-     ! grep -Fxq "hostname='${setupHostname}'" "${configFile}"; then
+     ! grep -Fxq -e "hostname='${setupHostname}'" -e "hostname=${setupHostname}" -- "${configFile}"; then
     /home/admin/config.scripts/blitz.error.sh _provision.update.sh "missing-hostname" "Could not save hostname on DATA. Check free space and write access to ${configFile}" "" ${logFile}
     exit 1
   fi

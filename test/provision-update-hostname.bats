@@ -55,6 +55,16 @@ precheck() {
   grep -Fx 'cl=on' "$conf"
 }
 
+@test "accept hostnames that blitz.conf.sh stores without quotes" {
+  for name in on off 0 1; do
+    echo 'hostname=' > "$conf"
+    echo "hostname=$name" > "$setupFile"
+    run precheck
+    [ "$status" -eq 0 ]
+    grep -Fx "hostname=$name" "$conf"
+  done
+}
+
 @test "a missing config or a stale copy on SYSTEM blocks upgrade writes" {
   rm "$conf"
   run precheck
