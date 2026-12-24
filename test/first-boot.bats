@@ -113,3 +113,66 @@ SH
   [ "$(sort -u "$FIXTURE/resizes")" = "$FIXTURE/dev/block/8:18" ]
   [ "$(cat "$FIXTURE/cleanup")" = '-f resize2fs_once remove' ]
 }
+
+
+@test "Fatpack pauses for a PiKVM reboot and resumes only after the resize job clears" {
+  local admin="$FIXTURE/home/admin" fat="$FIXTURE/fatpack"
+  mkdir -p "$admin"/{config.scripts,raspiblitz} "$FIXTURE"/{boot/firmware,etc/init.d,etc/systemd/system}
+  mkdir -p "$FIXTURE"/sys/{class/block,block/sda/{sda2,device}}
+  ln -s "$FIXTURE/sys/block/sda/sda2" "$FIXTURE/sys/class/block/sda2"
+  echo PiKVM >"$FIXTURE/sys/block/sda/device/vendor"
+  echo "Flash Drive" >"$FIXTURE/sys/block/sda/device/model"
+  sed -e "s|/home/admin|$admin|g" -e "s|/boot|$FIXTURE/boot|g" \
+      -e "s|/etc/|$FIXTURE/etc/|g" -e "s|/sys/|$FIXTURE/sys/|g" \
+      "$scripts/blitz.fatpack.sh" >"$fat"
+  printf '#!/bin/sh\nexec "$@"\n' >"$FIXTURE/bin/sudo"
+  printf '#!/bin/sh\necho "/dev/sda2 on / type ext4 (rw)"\n' >"$FIXTURE/bin/mount"
+  printf '#!/bin/sh\ntouch "$FIXTURE/reboot"\n' >"$FIXTURE/bin/shutdown"
+  printf '#!/bin/sh\nexit 0\n' >"$admin/config.scripts/blitz.display.sh"
+  printf '#!/bin/sh\ntouch "$FIXTURE/install"\nexit 1\n' >"$admin/config.scripts/bonus.nodejs.sh"
+  cat >"$admin/raspiblitz/build_sdcard.sh" <<'SH'
+#!/bin/sh
+echo "defaultAPIuser=u defaultAPIrepo=r defaultWEBUIuser=u defaultWEBUIrepo=r"
+SH
+  cat >"$admin/config.scripts/blitz.bootdrive.sh" <<'SH'
+#!/bin/sh
+case "$1" in
+  status) echo "rootPartitionBytes=$(cat "$FIXTURE/bytes")" ;;
+  fsexpand)
+    [ ! -f "$FIXTURE/fail" ] || exit 1
+    touch "$FIXTURE/etc/systemd/system/resize2fs_once.service"
+    touch "$FIXTURE/etc/init.d/resize2fs_once"
+    ;;
+  *) exit 1 ;;
+esac
+SH
+  chmod +x "$FIXTURE"/bin/* "$admin"/config.scripts/*.sh
+  echo fsexpanded=0 >"$admin/raspiblitz.info"
+  echo 25224544256 >"$FIXTURE/bytes"
+
+  touch "$FIXTURE/fail"
+  run bash "$fat"
+  [ "$status" -ne 0 ]
+  [[ "$output" != *"neededReboot=1"* ]]
+  [ ! -e "$FIXTURE/boot/firmware/stop" ]
+  [ ! -e "$FIXTURE/install" ]
+  rm "$FIXTURE/fail"
+
+  run bash "$fat"
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"neededReboot=1"* && "$output" == *"resumeCommand='fatpack'"* ]]
+  [ -f "$FIXTURE/boot/firmware/stop" ]
+  [ ! -e "$FIXTURE/reboot" ]
+  [ ! -e "$FIXTURE/install" ]
+
+  echo 68174217216 >"$FIXTURE/bytes"
+  run bash "$fat"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"journalctl -u resize2fs_once.service"* ]]
+  [ ! -e "$FIXTURE/install" ]
+
+  rm "$FIXTURE/etc/init.d/resize2fs_once"
+  run bash "$fat"
+  [ -f "$FIXTURE/install" ]
+}

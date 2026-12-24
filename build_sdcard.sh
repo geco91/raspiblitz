@@ -917,6 +917,11 @@ if ${fatpack}; then
     echo "FATPACK FAILED - please check the output above."
     exit 1
   fi
+  # A scheduled resize pauses Fatpack. Do not finalize an incomplete image.
+  if [ -f /etc/systemd/system/resize2fs_once.service ] && [ -f /etc/init.d/resize2fs_once ]; then
+    echo "# Image build paused for root filesystem expansion."
+    exit 0
+  fi
 else
   echo "* skipping FATPACK"
 fi

@@ -32,12 +32,10 @@ if [ -d "/sys/block/${rootDrive}/device" ]; then
 fi
 echo "# rootDrive(${rootDrive}) is_pikvm(${is_pikvm})"
 
-# make sure LCD is on (default for fatpack)
-/home/admin/config.scripts/blitz.display.sh set-display lcd
-
 # check if sd card needs expansion before fatpack
 if [ -f /etc/systemd/system/resize2fs_once.service ] && [ -f /etc/init.d/resize2fs_once ]; then
-    echo "Root filesystem expansion is pending. See journalctl -u resize2fs_once.service." >&2
+    echo "err='root filesystem expansion is pending'"
+    echo "# Reboot before running fatpack again. If you already rebooted, check sudo journalctl -u resize2fs_once.service and resolve the error first." >&2
     exit 1
 fi
 source <(sudo /home/admin/config.scripts/blitz.bootdrive.sh status)
@@ -46,8 +44,7 @@ if [ ${rootPartitionBytes} -lt 58465668608 ]; then
     echo "################################################"
     echo "# SD CARD NEEDS EXPANSION BEFORE FATPACK"
     echo "# AND MAKE SURE TO USE 64GB SD CARD"
-    echo "# this will be done now ... and trigger a reboot"
-    echo "# after reboot run this script again"
+    echo "# Scheduling root filesystem expansion ..."
     echo "################################################"
 
     # pause provisioning after the reboot
@@ -70,22 +67,24 @@ if [ ${rootPartitionBytes} -lt 58465668608 ]; then
     sed -i "s/^fsexpanded=.*/fsexpanded=0/g" /home/admin/raspiblitz.info || exit 1
 
     echo "################################################"
-    echo "# SD CARD GOT EXPANSION BEFORE FATPACK"
+    echo "neededReboot=1"
+    echo "resumeCommand='fatpack'"
     if [ "${is_pikvm}" = "1" ]; then
-        echo "# PiKVM virtual USB detected - skipping forced reboot"
-        echo "# continuing fatpack on PiKVM-mounted writable flash media"
+        echo "# PiKVM virtual USB detected. Reboot manually with sudo reboot."
     else
-        echo "# triggering a reboot"
-        echo "# after reboot run this script again"
+        echo "# Rebooting to finish root filesystem expansion."
     fi
+    echo "# After reboot, log in as admin and run fatpack again."
     echo "################################################"
 
     if [ "${is_pikvm}" != "1" ]; then
-        # trigger reboot
-        shutdown -h -r now
-        exit 0
+        shutdown -r now || exit 1
     fi
+    exit 0
 fi
+
+# make sure LCD is on (default for fatpack)
+/home/admin/config.scripts/blitz.display.sh set-display lcd
 
 apt_install() {
   # shellcheck disable=SC2068

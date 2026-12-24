@@ -188,12 +188,9 @@ function fatpack() {
   echo "Command to be called only on a fresh stopped minimal build to re-pack installs."
   confirmMsg fatpack
   if [ $confirm -eq 1 ]; then
-    sudo /home/admin/config.scripts/blitz.fatpack.sh
-    if [ $? -eq 0 ]; then
-      # raspberry pi fatpack has lcd display be default
-      sudo /home/admin/config.scripts/blitz.display.sh set-display lcd
-    else
+    if ! sudo /home/admin/config.scripts/blitz.fatpack.sh; then
       echo "FATPACK FAILED - please check the output above."
+      return 1
     fi
   fi
 }
