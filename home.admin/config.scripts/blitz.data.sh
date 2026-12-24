@@ -422,8 +422,12 @@ if [ "$action" = "status" ]; then
 
             # cleanup if we mounted
             if [ "${needsUnmount}" = "1" ]; then
-                umount /mnt/temp
-                rm -r /mnt/temp
+                # Never remove files from a mounted volume or a nonempty directory.
+                if ! umount /mnt/temp || ! rmdir -- /mnt/temp; then
+                    echo "scenario='error:temp-cleanup'"
+                    echo "error='could not release /mnt/temp'"
+                    exit 1
+                fi
             fi
         fi
     done <<< "${ext4Partitions}"

@@ -13,9 +13,9 @@ It checks ordinary root/storage/data mounts, PrivateTmp-style bind mounts,
 mount paths containing spaces, an unmounted source, and a bind-only source.
 It also sources the status output in the same way the debug report does.
 
-Run it only in a disposable Linux container with mount-namespace privileges,
-not on a RaspiBlitz or a container with host directories or devices attached.
-For example, from the repository root (Docker must be using a Linux engine):
+Run this only inside a disposable Linux VM with no shared directories, passed-through
+devices or valuable data. The privileged container can access devices on its Docker
+host. Use the VM's own Docker engine and run the following from the repository root:
 
 ```sh
 docker build -t raspiblitz-mount-tests - <<'DOCKERFILE'
