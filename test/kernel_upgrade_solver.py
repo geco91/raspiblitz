@@ -32,7 +32,7 @@ def upgrade_argv(target):
     for line in text.splitlines():
         if not re.match(r"^\s*(?:sudo\s+)?apt-get\s+upgrade\b", line):
             continue
-        args = shlex.split(line, comments=True)
+        args = shlex.split(line.removesuffix(" || exit 1").removesuffix(" &&"), comments=True)
         if args[:1] == ["sudo"]:
             args = args[1:]
         if args[:2] == ["apt-get", "upgrade"]:
@@ -44,12 +44,14 @@ def upgrade_argv(target):
 
 
 class KernelUpgradeSolver(unittest.TestCase):
-    def solve(self, argv, *, conflict=False, held=False):
+    def solve(self, argv, *, conflict=False, held=False, broken=False):
         with tempfile.TemporaryDirectory(prefix="raspiblitz-apt-") as directory:
             root = Path(directory)
             for name in ("lists/partial", "cache/archives/partial", "repo", "etc/empty"):
                 (root / name).mkdir(parents=True)
             status = (FIXTURES / "status").read_text()
+            if broken:
+                status += "\nPackage: broken-demo\nStatus: install ok installed\nArchitecture: all\nVersion: 1.0\nDepends: missing-test-dependency\nDescription: test fixture\n"
             if held:
                 status = status.replace("Status: install ok installed", "Status: hold ok installed", 1)
             (root / "status").write_text(status)
@@ -95,6 +97,10 @@ class KernelUpgradeSolver(unittest.TestCase):
             # is intentionally not part of this solver regression.
             result = subprocess.run([*argv, "--simulate", *options], env=env,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            if broken:
+                self.assertIn("--no-remove", argv)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                return result.stdout
             self.assertEqual(result.returncode, 0, result.stdout)
             print("$", shlex.join(argv), "[isolated --simulate]", flush=True)
             print(result.stdout, flush=True)
@@ -102,6 +108,9 @@ class KernelUpgradeSolver(unittest.TestCase):
             self.assertNotRegex(result.stdout, r"(?m)^Inst linux-image-test-old ")
             self.assertRegex(result.stdout, r"(?m)^Inst ordinary-update \[1\.0\] \(2\.0")
             return result.stdout
+
+    def test_broken_package_cannot_be_removed_during_build(self):
+        self.solve(upgrade_argv(SOURCES[0]), broken=True)
 
     def test_baseline_holds_new_abi(self):
         for source in SOURCES:
