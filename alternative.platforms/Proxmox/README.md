@@ -13,9 +13,9 @@ You have several options for the SSD: Either you install the data SSD in the sys
 
 ## Create Debian VM
 
-We install Raspiblitz on a fresh Debian machine. Therefore we have to download the ISO file from Debian first. Here just choose the right processor architecture: (For me it is amd64)
+Use a fresh **Debian 12 (Bookworm)** VM for this v1.12 guide. The installer adds Bookworm APT sources, so using a newer Debian release would mix package sources.
 
-[https://www.debian.org/distrib/netinst](https://www.debian.org/distrib/netinst)
+Download the latest 12.x netinst ISO for your architecture (amd64 in this example) from the [Debian image archive](https://cdimage.debian.org/cdimage/archive/) and [verify its signed checksums](https://www.debian.org/CD/verify) before uploading it.
 
 Afterwards this ISO file can be uploaded under Proxmox. To do this, click on the Local Storage, ISO Images and on Upload:
 
