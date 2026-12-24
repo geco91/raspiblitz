@@ -225,10 +225,8 @@ fi
 # set wifi if data is available
 if [ "${ssid}" != "" ] && [ "${password}" != "" ]; then
   echo "Setting Wifi ..." >> ${logFile}
-  echo "ssid(${ssid}) password(${password})" >> ${logFile}
   /home/admin/_cache.sh set message "setting wifi"
   err=""
-  echo "Setting Wifi SSID(${ssid}) Password(${password})" >> ${logFile}
   source <(/home/admin/config.scripts/internet.wifi.sh on ${ssid} ${password})
   if [ "${err}" != "" ]; then
     echo "Setting Wifi failed - edit or remove file ${raspi_bootdir}/wifi" >> ${logFile}
