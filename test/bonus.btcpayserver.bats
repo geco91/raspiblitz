@@ -65,7 +65,7 @@ run_in_caller() { run eval "$1; echo CALLER_CONTINUED"; }
 }
 
 @test "DotNetInstall skips when the pinned SDK is already installed" {
-  FAKE_SDKS=$'8.0.100 [/home/btcpay/dotnet/sdk]\n10.0.403 [/home/btcpay/dotnet/sdk]\n'
+  FAKE_SDKS=$'8.0.100 [/home/btcpay/dotnet/sdk]\n10.0.404 [/home/btcpay/dotnet/sdk]\n'
   run DotNetInstall
   [ "$status" -eq 0 ]
   [[ "$output" == *"already installed"* ]]
@@ -76,35 +76,35 @@ run_in_caller() { run eval "$1; echo CALLER_CONTINUED"; }
 @test "DotNetInstall replaces an older SDK" {
   FAKE_SDKS=$'10.0.300 [/home/btcpay/dotnet/sdk]\n'
   FAKE_CPU="aarch64"
-  FAKE_SHA="0966aa2b70f4677b8319be9df447a78a0dcd6164836425b55a68fd714f4023feb87b4cac21b9a996b79472ad54487cd0adcd2a9dfd570e2b2a1d26423a2baa9b"
+  FAKE_SHA="3533a3869da219cac45c567aadac3d8e96cdf1c6a04fe1c1d5fdeefea5d45af8424488f0144730d11b4a751f7ad546fb11e4c2b2725cd8401efee726711f8f11"
   run DotNetInstall
   [ "$status" -eq 0 ]
-  called "wget https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.403/dotnet-sdk-10.0.403-linux-arm64.tar.gz"
+  called "wget https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.404/dotnet-sdk-10.0.404-linux-arm64.tar.gz"
   called "rm -rf /home/btcpay/dotnet"
 }
 
 @test "DotNetInstall fresh install on aarch64 downloads, verifies and extracts arm64" {
   FAKE_CPU="aarch64"
-  FAKE_SHA="0966aa2b70f4677b8319be9df447a78a0dcd6164836425b55a68fd714f4023feb87b4cac21b9a996b79472ad54487cd0adcd2a9dfd570e2b2a1d26423a2baa9b"
+  FAKE_SHA="3533a3869da219cac45c567aadac3d8e96cdf1c6a04fe1c1d5fdeefea5d45af8424488f0144730d11b4a751f7ad546fb11e4c2b2725cd8401efee726711f8f11"
   run DotNetInstall
   [ "$status" -eq 0 ]
-  called "wget https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.403/dotnet-sdk-10.0.403-linux-arm64.tar.gz -O /home/btcpay/dotnet-sdk-10.0.403-linux-arm64.tar.gz"
-  called "tar -xvf /home/btcpay/dotnet-sdk-10.0.403-linux-arm64.tar.gz -C /home/btcpay/dotnet"
+  called "wget https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.404/dotnet-sdk-10.0.404-linux-arm64.tar.gz -O /home/btcpay/dotnet-sdk-10.0.404-linux-arm64.tar.gz"
+  called "tar -xvf /home/btcpay/dotnet-sdk-10.0.404-linux-arm64.tar.gz -C /home/btcpay/dotnet"
 }
 
 @test "DotNetInstall fresh install on x86_64 downloads, verifies and extracts x64" {
   FAKE_CPU="x86_64"
-  FAKE_SHA="b7b3d8461cf98b07d2552ce9199702fa3ad010ac2671a5f8cd5136f7534e50f6855ba7bbb02b11494563f1d04156276a31cda1103b900e5eecd0d9473dc7b9c5"
+  FAKE_SHA="577d0eb17fec33d029104c5c63a1ab0accc3e28776274abef2218dbac5af18d2109b5406d26b31d76f5c245215e3ba0926a94c20246c672c41847c9e1eb1dc50"
   run DotNetInstall
   [ "$status" -eq 0 ]
-  called "wget https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.403/dotnet-sdk-10.0.403-linux-x64.tar.gz -O /home/btcpay/dotnet-sdk-10.0.403-linux-x64.tar.gz"
-  called "tar -xvf /home/btcpay/dotnet-sdk-10.0.403-linux-x64.tar.gz -C /home/btcpay/dotnet"
+  called "wget https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.404/dotnet-sdk-10.0.404-linux-x64.tar.gz -O /home/btcpay/dotnet-sdk-10.0.404-linux-x64.tar.gz"
+  called "tar -xvf /home/btcpay/dotnet-sdk-10.0.404-linux-x64.tar.gz -C /home/btcpay/dotnet"
 }
 
 @test "DotNetInstall stops the caller on a wrong checksum" {
   FAKE_CPU="x86_64"
   # the arm64 hash is valid hex but wrong for the x64 archive
-  FAKE_SHA="0966aa2b70f4677b8319be9df447a78a0dcd6164836425b55a68fd714f4023feb87b4cac21b9a996b79472ad54487cd0adcd2a9dfd570e2b2a1d26423a2baa9b"
+  FAKE_SHA="3533a3869da219cac45c567aadac3d8e96cdf1c6a04fe1c1d5fdeefea5d45af8424488f0144730d11b4a751f7ad546fb11e4c2b2725cd8401efee726711f8f11"
   run_in_caller DotNetInstall
   [ "$status" -eq 1 ]
   [[ "$output" == *"result='dotnet wrong checksum'"* ]]
@@ -126,8 +126,8 @@ run_in_caller() { run eval "$1; echo CALLER_CONTINUED"; }
   command -v curl >/dev/null && command -v jq >/dev/null || skip "needs curl and jq"
   metadata=$(curl -sfL --max-time 60 https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json) || skip "release metadata not reachable"
   version=$(sed -n 's/^ *dotNetVersion="\(.*\)"$/\1/p' "${SCRIPT}")
-  for pair in arm64:0966aa2b70f4677b8319be9df447a78a0dcd6164836425b55a68fd714f4023feb87b4cac21b9a996b79472ad54487cd0adcd2a9dfd570e2b2a1d26423a2baa9b \
-              x64:b7b3d8461cf98b07d2552ce9199702fa3ad010ac2671a5f8cd5136f7534e50f6855ba7bbb02b11494563f1d04156276a31cda1103b900e5eecd0d9473dc7b9c5; do
+  for pair in arm64:3533a3869da219cac45c567aadac3d8e96cdf1c6a04fe1c1d5fdeefea5d45af8424488f0144730d11b4a751f7ad546fb11e4c2b2725cd8401efee726711f8f11 \
+              x64:577d0eb17fec33d029104c5c63a1ab0accc3e28776274abef2218dbac5af18d2109b5406d26b31d76f5c245215e3ba0926a94c20246c672c41847c9e1eb1dc50; do
     arch=${pair%%:*} hash=${pair#*:}
     grep -q "dotNetChecksum=\"${hash}\"" "${SCRIPT}"
     expected=$(jq -r --arg v "${version}" --arg n "dotnet-sdk-linux-${arch}.tar.gz" \
